@@ -102,6 +102,7 @@ vi.mock("../authz", async importOriginal => {
 });
 
 import { appRouter } from "../routers";
+import { normalizeStorageKey } from "../upload-security";
 
 // ── Test context ──────────────────────────────────────────────────────────────
 function makeCtx(): TrpcContext {
@@ -123,7 +124,8 @@ function makeCtx(): TrpcContext {
 
 const caller = () => appRouter.createCaller(makeCtx());
 
-const CONTENT = "eob pdf bytes %PDF-1.4 — explanation of benefits exhibit";
+// Fixture must satisfy the offset-0 magic-byte contract (server/upload-security.ts).
+const CONTENT = "%PDF-1.4 — eob pdf bytes — explanation of benefits exhibit";
 
 function baseInput(fileBase64: string, fileSize: number) {
   return {
@@ -158,7 +160,10 @@ describe("documents.upload byte persistence", () => {
     const row = state.documents[0];
     expect(row.id).toBe(docId);
     expect(row.disputeId).toBe("dispute-1");
-    expect(row.s3Key).toBe(input.storageKey);
+    // Phase 24 (F8): the router persists the NORMALIZED, org-namespaced key
+    // (per-user namespace here — the test user has no org membership).
+    const expectedKey = normalizeStorageKey("user-user-1", input.storageKey);
+    expect(row.s3Key).toBe(expectedKey);
     expect(row.fileSize).toBe(Buffer.byteLength(CONTENT));
     expect(row.mimeType).toBe("application/pdf");
     expect(row.documentType).toBe("eob");
