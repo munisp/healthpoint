@@ -111,6 +111,7 @@ vi.mock("../authz", async importOriginal => {
 });
 
 import { appRouter } from "../routers";
+import { normalizeStorageKey } from "../upload-security";
 
 // ── Test context ──────────────────────────────────────────────────────────────
 function makeCtx(): TrpcContext {
@@ -132,8 +133,9 @@ function makeCtx(): TrpcContext {
 
 const caller = () => appRouter.createCaller(makeCtx());
 
-const CONTENT_V1 = "version-one pdf bytes %PDF-1.4";
-const CONTENT_V2 = "version-two pdf bytes %PDF-1.7 — revised determination exhibit";
+// Fixtures must satisfy the offset-0 magic-byte contract (server/upload-security.ts).
+const CONTENT_V1 = "%PDF-1.4 — version-one pdf bytes";
+const CONTENT_V2 = "%PDF-1.7 — version-two pdf bytes — revised determination exhibit";
 
 function baseInput(fileBase64: string, fileSize: number) {
   return {
@@ -163,7 +165,9 @@ describe("documents.uploadVersion byte persistence", () => {
 
     expect(version.versionNumber).toBe(1);
     expect(version.isLatest).toBe(true);
-    expect(version.s3Key).toBe(input.storageKey);
+    // Phase 24 (F8): persisted key is the NORMALIZED, namespaced key.
+    const expectedKey = normalizeStorageKey("user-user-1", input.storageKey);
+    expect(version.s3Key).toBe(expectedKey);
     expect(version.fileSize).toBe(Buffer.byteLength(CONTENT_V1));
     expect(version.mimeType).toBe("application/pdf");
     expect(version.uploadedBy).toBe("user-1");
@@ -177,7 +181,7 @@ describe("documents.uploadVersion byte persistence", () => {
 
   it("increments versionNumber, flips isLatest, and keeps every version's bytes", async () => {
     const v1 = await caller().documents.uploadVersion(
-      baseInput(Buffer.from(CONTENT_V1, "utf-8").toString("base64"), CONTENT_V1.length)
+      baseInput(Buffer.from(CONTENT_V1, "utf-8").toString(CONTENT_V1.length)
     );
     const v2 = await caller().documents.uploadVersion(
       baseInput(Buffer.from(CONTENT_V2, "utf-8").toString("base64"), CONTENT_V2.length)
