@@ -30,6 +30,8 @@
  * portal during a supervised dry-run shadow period before any LIVE enable.
  */
 
+import { readFileSync } from "node:fs";
+
 export const PORTAL_MAP_VERSION = "1.0.0";
 
 export class PortalMapError extends Error {
@@ -365,11 +367,11 @@ export function loadPortalMap(env: PortalMapEnv = process.env as PortalMapEnv): 
   if (override.startsWith("{")) {
     rawText = override;
   } else {
-    // Node-only path branch (dynamic require to keep this file runtime-agnostic).
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const fs = require("node:fs") as typeof import("node:fs");
+    // Path branch. A static import: the server bundle is ESM (esbuild
+    // --format=esm), where `require("node:fs")` throws "Dynamic require of
+    // node:fs is not supported". This module is server-only.
     try {
-      rawText = fs.readFileSync(override, "utf8");
+      rawText = readFileSync(override, "utf8");
     } catch (err) {
       throw new PortalMapError(
         `PORTAL_MAP_JSON path unreadable: ${override} (${err instanceof Error ? err.message : String(err)})`
