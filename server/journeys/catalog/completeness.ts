@@ -180,6 +180,7 @@ export const j28: Journey = {
               facilityState: "NM",
               patientState: "NM",
               initialPaymentDate: isoDaysAgo(5),
+              openNegotiationEndDate: isoDaysAgo(2), // E-2: distinct ON-period end (required since p29)
             },
           }],
         });
