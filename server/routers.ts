@@ -59,6 +59,7 @@ import { generateDisputePDF } from "./pdf-export";
 import { generateReportsPDF, generateReportsCSV } from "./reports-export";
 import { getDb, checkDbHealth } from "./db";
 import { assertWebhookUrlSafe } from "./webhook-url-guard";
+import { normalizeStorageKey, validateUploadContent } from "./upload-security";
 import { encryptCredentials } from "./credential-crypto";
 import { eq, and, or, ilike, desc, asc, sql, type SQL } from "drizzle-orm";
 import { stepNotes, users, disputes as disputesTable, disputeComments, payerContacts, apiKeys, slaBreaches, webhookDeliveries, emailDigestPreferences, disputeWatchlist, disputeEscalations, disputeAppeals, disputeNarratives, documentExpiryAlerts, fhirCapabilityStatements, smartTokens, bulkFhirExportJobs, cdsHooks, daVinciTransactions, fhirResourceCache, uscdiDataElements, smartFormExtractions, orgSettings, totpSecrets, qpaBenchmarks, qpaStateModifiers, regulatoryUpdates, expertPanel, complianceChecks, changelogEntries, emrConnections, providerSandboxAcceptances } from "../drizzle/schema";
@@ -1636,7 +1637,20 @@ export const appRouter = router({
         // workflow.uploadNoteAttachment). If storage fails the mutation throws
         // and NO metadata row is recorded — never a dangling document pointer.
         const buffer = Buffer.from(input.fileBase64, "base64");
-        await storagePut(input.storageKey, buffer, input.fileType);
+        // Phase 24 (F8): validate the declared type against a closed
+        // extension/MIME allowlist and the actual magic bytes, and namespace
+        // the client-provided storageKey under the caller's org (documents
+        // are dispute-scoped — there is no disputes.orgId — so the org is
+        // resolved from the uploader's membership; users without an org get a
+        // per-user namespace). The NORMALIZED key is what we persist.
+        validateUploadContent({ fileName: input.fileName, declaredMime: input.fileType, bytes: buffer });
+        const { orgMemberships } = await import("../drizzle/schema-personas");
+        const db = await getDb();
+        const membership = db
+          ? (await db.select({ orgId: orgMemberships.orgId }).from(orgMemberships).where(eq(orgMemberships.userId, ctx.user.id)).limit(1))[0]
+          : undefined;
+        const storageKey = normalizeStorageKey(membership?.orgId ?? `user-${ctx.user.id}`, input.storageKey);
+        await storagePut(storageKey, buffer, input.fileType);
         const docId = await addDocument({
           disputeId: input.disputeId,
           uploadedBy: ctx.user.id,
@@ -1644,7 +1658,7 @@ export const appRouter = router({
           mimeType: input.fileType,
           documentType: input.documentType,
           fileSize: buffer.byteLength,
-          s3Key: input.storageKey,
+          s3Key: storageKey,
           description: input.description ?? null,
         });
         eventBus.publish(
@@ -1705,7 +1719,13 @@ export const appRouter = router({
         // workflow.uploadNoteAttachment). If storage fails the mutation throws
         // and NO metadata row is recorded — never a dangling version pointer.
         const buffer = Buffer.from(input.fileBase64, "base64");
-        await storagePut(input.storageKey, buffer, input.fileType);
+        // Phase 24 (F8): content validation + org-namespaced storage key
+        // (see documents.upload for the org-resolution rationale).
+        validateUploadContent({ fileName: input.fileName, declaredMime: input.fileType, bytes: buffer });
+        const { orgMemberships } = await import("../drizzle/schema-personas");
+        const membership = (await db.select({ orgId: orgMemberships.orgId }).from(orgMemberships).where(eq(orgMemberships.userId, ctx.user.id)).limit(1))[0];
+        const storageKey = normalizeStorageKey(membership?.orgId ?? `user-${ctx.user.id}`, input.storageKey);
+        await storagePut(storageKey, buffer, input.fileType);
         // M10: the isLatest-flip + max(version)+insert sequence raced under
         // concurrent uploads (two writers could compute the same next version
         // and leave two isLatest rows). Serialize per document with a pg
@@ -1725,7 +1745,7 @@ export const appRouter = router({
             documentId: input.documentId,
             disputeId: input.disputeId,
             versionNumber: nextVersion,
-            s3Key: input.storageKey,
+            s3Key: storageKey,
             fileName: input.fileName,
             fileSize: buffer.byteLength,
             mimeType: input.fileType,
@@ -5242,10 +5262,11 @@ Based on NSA IDR historical data and legal precedent, provide:
         return { text: typeof content === "string" ? content : JSON.stringify(content) };
       }),
 
-    /** Resolve which LLM backend is currently active */
-    activeBackend: publicProcedure.query(async () => {
+    /** Resolve which LLM backend is currently active (phase 24: admin-only; apiKey never leaves the server) */
+    activeBackend: adminProcedure.query(async () => {
       const { resolveBackend } = await import("./_core/llm");
-      const backend = await resolveBackend();
+      const { apiKey: _redactedApiKey, ...backend } = await resolveBackend();
+      void _redactedApiKey;
       return backend;
     }),
   }),
