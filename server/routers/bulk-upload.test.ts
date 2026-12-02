@@ -170,6 +170,7 @@ describe.skipIf(!HAS_DB)("Phase19 bulk-upload router (live PG)", () => {
           payerId: "60054",
           renderingNpi: "1234567893",
           initialPaymentDate: "2026-08-20",
+          openNegotiationEndDate: "2026-08-27", // E-2: distinct ON-period end (required since p29)
         },
       }],
     });
