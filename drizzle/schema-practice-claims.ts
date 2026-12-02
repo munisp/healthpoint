@@ -79,6 +79,7 @@ export const practiceClaims = pgTable(
     initialPaymentDate: varchar("initialPaymentDate", { length: 10 }), // anchors §149.510 clocks
     denialDate: varchar("denialDate", { length: 10 }),
     priorPaymentDeterminationDate: varchar("priorPaymentDeterminationDate", { length: 10 }), // cooling-off anchor
+    openNegotiationEndDate: varchar("openNegotiationEndDate", { length: 10 }), // distinct 30-business-day window end (§149.510(b)(2)); never proxied by initialPaymentDate
 
     // Codes & parties
     cptCodes: jsonb("cptCodes").$type<string[]>().notNull().default([]),
@@ -147,6 +148,8 @@ export const practiceClaimScores = pgTable(
     completenessPct: integer("completenessPct").notNull().default(0),
     /** 'FEDERAL' | 'STATE' | 'BIFURCATED_SPLIT' | null when not resolvable. */
     jurisdiction: varchar("jurisdiction", { length: 24 }),
+    /** ELIGIBILITY_RULES_VERSION of the engine run that produced this verdict (E-6). */
+    rulesVersion: varchar("rulesVersion", { length: 32 }),
     /**
      * OutcomeNet P(provider-favorable determination) for this claim when
      * computed — STATISTICAL ESTIMATE ONLY (model trained on synthetic data;
