@@ -42,10 +42,49 @@ export interface LateInitiationCheck {
 
 export function checkIdrInitiationWindow(input: {
   initialPaymentDate: Date | null;
+  /**
+   * Phase 29 (E-2): the distinct, recorded end of the 30-business-day open
+   * negotiation period. When supplied, the 4-BD IDR initiation deadline is
+   * computed DIRECTLY from it (addBusinessDays(end, 4)) instead of deriving
+   * the end from initialPaymentDate — the payment/denial date anchors when
+   * negotiation may START, not when it ENDED, and proxying conflates the two.
+   */
+  openNegotiationEnd?: Date | null;
   fallbackAnchor?: Date | null;
   now?: Date;
 }): LateInitiationCheck {
   const now = input.now ?? new Date();
+
+  // E-2 path: distinct recorded open-negotiation end date.
+  if (input.openNegotiationEnd) {
+    const onEnd = input.openNegotiationEnd;
+    const deadline = addBusinessDays(onEnd, 4);
+    let past = 0;
+    if (now > deadline) {
+      const cursor = new Date(deadline.getTime());
+      while (cursor < now) {
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
+        if (isBusinessDay(cursor)) past++;
+        if (past > 10000) break; // safety
+      }
+    }
+    const late = past > 0;
+    return {
+      late,
+      openNegotiationEnd: onEnd,
+      idrInitiationDeadline: deadline,
+      businessDaysPastDeadline: past,
+      detail: late
+        ? `IDR initiation is ${past} business day(s) past the 4-business-day window ` +
+          `(45 CFR § 149.510(b)(2)(i)). The recorded open negotiation period ended ` +
+          `${onEnd.toISOString().slice(0, 10)} and the initiation deadline was ` +
+          `${deadline.toISOString().slice(0, 10)}.`
+        : `Within the 4-business-day IDR initiation window (45 CFR § 149.510(b)(2)(i)); ` +
+          `recorded open negotiation end ${onEnd.toISOString().slice(0, 10)}, ` +
+          `deadline ${deadline.toISOString().slice(0, 10)}.`,
+    };
+  }
+
   const anchor = input.initialPaymentDate ?? input.fallbackAnchor ?? null;
   if (!anchor) {
     // Fail-open with explanation: without any anchor the window cannot be
