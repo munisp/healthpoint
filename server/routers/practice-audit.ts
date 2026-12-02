@@ -77,6 +77,7 @@ export const manualClaimFieldsSchema = z.object({
   serviceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   initialPaymentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   priorPaymentDeterminationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  openNegotiationEndDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   denialDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   facilityState: z.string().length(2).optional(),
   patientState: z.string().length(2).optional(),
@@ -150,6 +151,7 @@ export async function applyManualClaimFields(
     evidenceChecklist: r.evidenceChecklist,
     completenessPct: r.completenessPct,
     jurisdiction: r.jurisdiction,
+    rulesVersion: r.rulesVersion,
     winProbabilityStatisticalEstimate: null as string | null,
     scoredAt: new Date(),
   }).onConflictDoUpdate({
@@ -157,7 +159,7 @@ export async function applyManualClaimFields(
     set: {
       verdict: r.verdict, rulesFired: r.rulesFired, missingFields: r.missingFields,
       evidenceChecklist: r.evidenceChecklist, completenessPct: r.completenessPct,
-      jurisdiction: r.jurisdiction, scoredAt: new Date(),
+      jurisdiction: r.jurisdiction, rulesVersion: r.rulesVersion, scoredAt: new Date(),
     },
   });
   return {
@@ -187,6 +189,7 @@ function toEngineInput(c: typeof practiceClaims.$inferSelect) {
     noticeConsentStatus: c.noticeConsentStatus,
     initialPaymentDate: c.initialPaymentDate,
     priorPaymentDeterminationDate: c.priorPaymentDeterminationDate,
+    openNegotiationEndDate: c.openNegotiationEndDate,
   };
 }
 
@@ -371,6 +374,7 @@ export const practiceAuditRouter = router({
           evidenceChecklist: r.evidenceChecklist,
           completenessPct: r.completenessPct,
           jurisdiction: r.jurisdiction,
+          rulesVersion: r.rulesVersion,
           winProbabilityStatisticalEstimate: null as string | null,
           scoredAt: new Date(),
         };
@@ -380,7 +384,7 @@ export const practiceAuditRouter = router({
             set: {
               verdict: row.verdict, rulesFired: row.rulesFired, missingFields: row.missingFields,
               evidenceChecklist: row.evidenceChecklist, completenessPct: row.completenessPct,
-              jurisdiction: row.jurisdiction, scoredAt: row.scoredAt,
+              jurisdiction: row.jurisdiction, rulesVersion: row.rulesVersion, scoredAt: row.scoredAt,
             },
           });
         results.push({ claimId: c.id, claimRef: c.claimId, verdict: r.verdict, jurisdiction: r.jurisdiction, missingFields: r.missingFields, completenessPct: r.completenessPct });
