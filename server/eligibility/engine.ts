@@ -32,7 +32,16 @@ import { computeCoolingOff } from "../idr/cooling-off/cooling-off";
 import { evaluateWaiverEligibility } from "../notice-consent/waiver";
 import { screenProhibitedBasis } from "../personas/prohibited-basis";
 import { evaluateContextCompleteness } from "./required-fields";
+import { parseIsoDateStrict } from "./dates";
+import { validateEligibilityFields } from "./validation";
 import type { RuleFired, EvidenceChecklistItem, PracticeClaimVerdict } from "../../drizzle/schema-practice-claims";
+
+/**
+ * Ruleset version stamped on every result and persisted with verdict rows
+ * (Phase 29, audit finding E-6) — a stored verdict is reproducible only when
+ * the ruleset that produced it is on record.
+ */
+export const ELIGIBILITY_RULES_VERSION = "2026-12-03.p29";
 
 /** Normalized claim input (subset of practice_claims relevant to eligibility). */
 export interface EligibilityClaimInput {
@@ -49,6 +58,9 @@ export interface EligibilityClaimInput {
   networkStatus?: string | null; // out_of_network | in_network
   noticeConsentStatus?: string | null; // none | signed | waived_exception
   initialPaymentDate?: string | null; // ISO date
+  /** ISO date the open negotiation period ended — DISTINCT from the payment
+   *  anchor (Phase 29, E-2: never proxied; absence is an honest missing field). */
+  openNegotiationEndDate?: string | null;
   priorPaymentDeterminationDate?: string | null; // ISO date — cooling-off anchor
   providerSpecialty?: string | null;
   /** Optional payer/arbitrator rationale text for the prohibited-basis screen. */
@@ -66,6 +78,8 @@ export interface EligibilityResult {
   blockReasons: string[];
   /** Explanations that drove NEEDS_REVIEW. */
   reviewReasons: string[];
+  /** Ruleset version that produced this verdict (E-6 reproducibility). */
+  rulesVersion: string;
 }
 
 const CFR_INITIATION = "45 CFR 149.510(b)(2)(i)";
@@ -79,10 +93,13 @@ function isoNow(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+/**
+ * Strict calendar parse (Phase 29, E-1): `new Date("2026-02-30")` silently
+ * normalizes to 2026-03-02 in V8 — unacceptable for statutory date anchors.
+ * Impossible dates return null; the data-quality rule flags them for review.
+ */
 function parseIsoDate(v: string | null | undefined): Date | null {
-  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
-  const d = new Date(`${v}T00:00:00Z`);
-  return Number.isNaN(d.getTime()) ? null : d;
+  return parseIsoDateStrict(v);
 }
 
 /**
@@ -102,7 +119,7 @@ export function evaluateClaimEligibility(
   //    strictest claim-level context) ────────────────────────────────────
   const completeness = evaluateContextCompleteness("idr_initiation", {
     initialPaymentDate: claim.initialPaymentDate,
-    openNegotiationEndDate: claim.initialPaymentDate, // ONP derives from initial payment/denial
+    openNegotiationEndDate: claim.openNegotiationEndDate, // E-2: never proxied — absence is honestly reported
     planType: claim.planType,
     serviceState: claim.serviceState,
     serviceCategory: claim.serviceCategory,
@@ -137,6 +154,22 @@ export function evaluateClaimEligibility(
       rule: "field_completeness",
       citation: CFR_JURISDICTION + "; " + CFR_INITIATION,
       detail: `Missing required fields: ${missingFields.join(", ")}`,
+      effect: "review",
+    });
+  }
+
+  // ── Data quality (Phase 29, E-1/E-3/E-4): present-but-invalid values are
+  //    NEEDS_REVIEW drivers — never silently accepted, never BLOCKED on
+  //    format alone (a typo is not substantive ineligibility). ────────────
+  const dqProblems = validateEligibilityFields(claim, { now });
+  if (dqProblems.length > 0) {
+    reviewReasons.push(
+      `Data-quality problems (cannot render a confident verdict): ${dqProblems.map(p => `${p.field}=${p.value} (${p.problem})`).join("; ")}.`
+    );
+    rulesFired.push({
+      rule: "data_quality",
+      citation: "45 CFR 149.510(b)(2)(i); 149.510(c)(4)(vii)(B) (statutory windows require true dates); NPPES NPI Luhn-80840",
+      detail: dqProblems.map(p => `${p.field}: ${p.problem} [got "${p.value}"]`).join("; "),
       effect: "review",
     });
   }
@@ -194,8 +227,16 @@ export function evaluateClaimEligibility(
 
   // ── Late initiation (§149.510(b)(2)(i) — 4-business-day window) ───────
   const initialPayment = parseIsoDate(claim.initialPaymentDate);
-  if (initialPayment) {
-    const late = checkIdrInitiationWindow({ initialPaymentDate: initialPayment, now });
+  const onEnd = parseIsoDate(claim.openNegotiationEndDate);
+  if (onEnd || initialPayment) {
+    // E-2: the recorded open-negotiation end date drives the window when
+    // present; the initialPaymentDate-anchored computation is the fallback
+    // (its absence is separately reported by the completeness rule).
+    const late = checkIdrInitiationWindow({
+      initialPaymentDate: initialPayment,
+      openNegotiationEnd: onEnd,
+      now,
+    });
     rulesFired.push({
       rule: "idr_initiation_window",
       citation: CFR_INITIATION,
@@ -293,6 +334,7 @@ export function evaluateClaimEligibility(
     jurisdiction,
     blockReasons,
     reviewReasons,
+    rulesVersion: ELIGIBILITY_RULES_VERSION,
   };
 }
 
