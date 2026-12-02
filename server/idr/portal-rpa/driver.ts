@@ -59,13 +59,41 @@ export interface PageLike {
   storageState?(): Promise<string>;
 }
 
-/** Lazy Playwright adapter. Never imported at module load; production only. */
-export async function createPlaywrightPage(startUrl: string): Promise<{ page: PageLike; close(): Promise<void> }> {
-  // Specifier cast: playwright is an optional runtime-only dep (see
-  // @playwright/test) with no bundled type declarations in this repo.
-  const pw = (await import("playwright" as any)) as any;
+/** Options for creating a page that RESUMES a parked run (wave p30, R-4). */
+export interface ResumePageOptions {
+  /** Decrypted, integrity-verified parked storage state to restore into the
+   * new browser context (never persisted in plaintext by the driver). */
+  storageState?: string;
+  /** URL the run was parked on; the resume page navigates here instead of
+   * the portal base URL. */
+  resumeUrl?: string;
+}
+
+/** Centralized Playwright import — fail-closed with a clear operator message
+ * when the browser engine is absent (wave p30, R-5: playwright is an explicit
+ * devDependency; install the browser with `pnpm exec playwright install
+ * chromium`). Every consumer (driver, selector harness, test harnesses) goes
+ * through this single gate instead of ad-hoc dynamic imports. */
+export async function importPlaywright(): Promise<any> {
+  try {
+    return (await import("playwright" as any)) as any;
+  } catch (err) {
+    throw new RpaError(
+      "PLAYWRIGHT_UNAVAILABLE",
+      `playwright is not resolvable — it is an explicit devDependency (playwright@1.62.1): run \`pnpm install\` and \`pnpm exec playwright install chromium\` (${err instanceof Error ? err.message : String(err)})`
+    );
+  }
+}
+
+/** Lazy Playwright adapter. Never imported at module load; production only.
+ * With `opts` (resume), the context is restored from the parked, decrypted
+ * storage state and the page navigates to the parked URL (R-4). */
+export async function createPlaywrightPage(startUrl: string, opts?: ResumePageOptions): Promise<{ page: PageLike; close(): Promise<void> }> {
+  const pw = await importPlaywright();
   const browser = await pw.chromium.launch({ headless: true });
-  const ctx = await browser.newContext();
+  const ctx = await browser.newContext(
+    opts?.storageState ? { storageState: JSON.parse(opts.storageState) } : undefined
+  );
   const page = await ctx.newPage();
   const like: PageLike = {
     url: () => page.url(),
@@ -86,7 +114,7 @@ export async function createPlaywrightPage(startUrl: string): Promise<{ page: Pa
     screenshot: () => page.screenshot({ fullPage: true }),
     storageState: () => ctx.storageState().then((s: unknown) => JSON.stringify(s)),
   };
-  await page.goto(startUrl);
+  await page.goto(opts?.resumeUrl ?? startUrl);
   return { page: like, close: () => browser.close().then(() => undefined) };
 }
 
@@ -208,8 +236,15 @@ export interface RunResult {
 }
 
 export interface RunRecord extends RunResult {
-  /** Serialized browser storage state while parked at a checkpoint. */
+  /** Serialized browser storage state while parked at a checkpoint.
+   * Wave p30 (R-4): ALWAYS an encrypted envelope (v1t.<iv>.<tag>.<ct> via
+   * credential-crypto encryptToken), never plaintext. */
   parkedStorageState?: string;
+  /** sha256 hex of the DECRYPTED parked storage state — re-verified on
+   * resume; a mismatch fails closed (tamper detection). */
+  parkedStorageStateHash?: string;
+  /** URL the run was parked on (the challenge page), restored on resume. */
+  parkedUrl?: string;
   /** Index of the next step to execute when resuming. */
   nextStepIndex?: number;
 }
@@ -286,8 +321,9 @@ export interface DriverDeps {
   credentialResolver: CredentialResolver;
   evidenceSink?: EvidenceSink;
   runStore?: RunStore;
-  /** Supplies the page; production passes () => createPlaywrightPage(baseUrl). */
-  pageFactory: () => Promise<{ page: PageLike; close(): Promise<void> }>;
+  /** Supplies the page; production passes (opts) => createPlaywrightPage(baseUrl, opts).
+   * `opts` is set only when RESUMING a parked run (R-4). */
+  pageFactory: (opts?: ResumePageOptions) => Promise<{ page: PageLike; close(): Promise<void> }>;
   /** Injectable env for tests. */
   env?: Record<string, string | undefined>;
   defaultStepTimeoutMs?: number;
@@ -434,8 +470,27 @@ export class PortalRpaDriver {
       this.log(record, record.checkpoint.stepId, "captcha-resume-attempt", "human indicated CAPTCHA cleared");
     }
     const credentials = await this.deps.credentialResolver.resolve(input.credentialsRef);
+    // R-4: restore the parked browser session. Fail-closed at every step:
+    // legacy plaintext state (pre-p30 rows) is never resumed from; a hash
+    // mismatch means tampered storage and aborts the resume.
+    let resumeOpts: ResumePageOptions | undefined;
+    if (record.parkedStorageState) {
+      const { isEncryptedToken, decryptToken } = await import("../../credential-crypto");
+      if (!isEncryptedToken(record.parkedStorageState)) {
+        throw new RpaError(
+          "RESUME",
+          "parked storage state is unencrypted (legacy format) — refusing to resume from it; start a fresh run"
+        );
+      }
+      const plaintext = decryptToken(record.parkedStorageState);
+      const hash = createHash("sha256").update(plaintext).digest("hex");
+      if (!record.parkedStorageStateHash || hash !== record.parkedStorageStateHash) {
+        throw new RpaError("RESUME", "parked storage state failed integrity verification (hash mismatch)");
+      }
+      resumeOpts = { storageState: plaintext, resumeUrl: record.parkedUrl };
+    }
     const pageFactory = opts.pageFactory ?? this.deps.pageFactory;
-    const pageHandle = await pageFactory();
+    const pageHandle = await pageFactory(resumeOpts);
     try {
       const { page } = pageHandle;
       const startIdx = record.nextStepIndex ?? 0;
@@ -662,7 +717,21 @@ export class PortalRpaDriver {
     record.checkpoint = { ...checkpoint, screenshotRef };
     record.resumeToken = randomUUID();
     record.nextStepIndex = nextStepIndex;
-    record.parkedStorageState = await page.storageState?.().catch(() => undefined);
+    // R-4: park the browser session ENCRYPTED (AES-256-GCM envelope via
+    // credential-crypto), pinned with a sha256 integrity hash over the
+    // plaintext, plus the parked URL for resume navigation. Plaintext never
+    // touches the store; pages without storageState park stateless.
+    const rawState = await page.storageState?.().catch(() => undefined);
+    if (rawState) {
+      const { encryptToken } = await import("../../credential-crypto");
+      record.parkedStorageState = encryptToken(rawState);
+      record.parkedStorageStateHash = createHash("sha256").update(rawState).digest("hex");
+      record.parkedUrl = page.url();
+    } else {
+      record.parkedStorageState = undefined;
+      record.parkedStorageStateHash = undefined;
+      record.parkedUrl = undefined;
+    }
     record.completedAt = new Date().toISOString();
     this.log(record, checkpoint.stepId, "checkpoint", checkpoint.reason);
     await this.store.put(record);
@@ -681,7 +750,7 @@ export class PortalRpaDriver {
   }
 
   private toResult(record: RunRecord): RunResult {
-    const { parkedStorageState: _p, nextStepIndex: _n, ...result } = record;
+    const { parkedStorageState: _p, parkedStorageStateHash: _h, parkedUrl: _u, nextStepIndex: _n, ...result } = record;
     return result;
   }
 }

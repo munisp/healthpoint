@@ -27,7 +27,8 @@ export default function PortalOps() {
   const [submissionId, setSubmissionId] = useState("");
   const [credentialsRef, setCredentialsRef] = useState("");
   const [mode, setMode] = useState<"DRY_RUN" | "LIVE">("DRY_RUN");
-  const [portalFieldsJson, setPortalFieldsJson] = useState("{}");
+  const [packageJson, setPackageJson] = useState("{}");
+  const [packageId, setPackageId] = useState("");
   const [documents, setDocuments] = useState("");
   const [runId, setRunId] = useState("");
   const [resolveTarget, setResolveTarget] = useState<any | null>(null);
@@ -46,6 +47,7 @@ export default function PortalOps() {
   );
   const checkpointsQuery = trpc.portalRpa.listCheckpoints.useQuery(undefined, { refetchInterval: 10_000 });
 
+  const registerPackageMutation = trpc.portalRpa.registerPackage.useMutation();
   const startRunMutation = trpc.portalRpa.startRun.useMutation({
     onSuccess: (r) => {
       toast.success(`Run started (${r.status})`);
@@ -72,37 +74,57 @@ export default function PortalOps() {
     onError: (e) => toast.error(e.message),
   });
 
-  const parseFields = (): Record<string, string> | null => {
+  const parsePackage = (): Record<string, unknown> | null => {
     try {
-      const v = JSON.parse(portalFieldsJson || "{}");
+      const v = JSON.parse(packageJson || "{}");
       if (typeof v !== "object" || v === null || Array.isArray(v)) throw new Error("must be an object");
-      return v as Record<string, string>;
+      return v as Record<string, unknown>;
     } catch (e: any) {
-      toast.error(`Invalid portal fields JSON: ${e.message}`);
+      toast.error(`Invalid submission package JSON: ${e.message}`);
       return null;
     }
   };
 
+  /** Wave p30 (R-2): runs consume a registered, server-validated package —
+   * portal content is never supplied at run time. */
   const runInputBase = () => {
-    const portalFields = parseFields();
-    if (!portalFields) return null;
+    if (!packageId) {
+      toast.error("Register the submission package first (Start Run does this automatically).");
+      return null;
+    }
     return {
       submissionId,
-      portalFields,
+      packageId,
       documents: documents.split("\n").map(s => s.trim()).filter(Boolean),
       credentialsRef,
       mode,
     };
   };
 
-  const startRun = () => {
-    const base = runInputBase();
-    if (!base) return;
-    if (base.mode === "LIVE" && !liveAllowed) {
+  const startRun = async () => {
+    const parsed = parsePackage();
+    if (!parsed) return;
+    if (mode === "LIVE" && !liveAllowed) {
       toast.error("LIVE mode requires RPA_LIVE_ENABLED and RPA_TOS_ACKNOWLEDGED flags (verified by server).");
       return;
     }
-    startRunMutation.mutate(base);
+    try {
+      const registered = await registerPackageMutation.mutateAsync({ submissionRef: submissionId, ...parsed });
+      if (!registered.complete) {
+        toast.error(`Package incomplete — missing: ${registered.missing.join("; ")}`);
+        return;
+      }
+      setPackageId(registered.packageId);
+      startRunMutation.mutate({
+        submissionId,
+        packageId: registered.packageId,
+        documents: documents.split("\n").map(s => s.trim()).filter(Boolean),
+        credentialsRef,
+        mode,
+      });
+    } catch (e: any) {
+      toast.error(e.message);
+    }
   };
 
   const checkpoints = (checkpointsQuery.data ?? []) as any[];
@@ -196,14 +218,21 @@ export default function PortalOps() {
             </div>
           </div>
           <div className="space-y-1.5">
-            <Label>Portal fields (JSON object)</Label>
+            <Label>Submission package (DisputeInput JSON — validated server-side on registration)</Label>
             <Textarea
               className="font-mono text-xs min-h-28"
-              value={portalFieldsJson}
-              onChange={e => setPortalFieldsJson(e.target.value)}
-              placeholder='{"initiatingPartyName": "...", "claimNumber": "..."}'
+              value={packageJson}
+              onChange={e => setPackageJson(e.target.value)}
+              placeholder='{"initiatingPartyName": "...", "claimNumber": "...", "billedCharge": 1850}'
             />
+            <p className="text-xs text-muted-foreground">
+              Registered via portalRpa.registerPackage (45 CFR 149.510(b) completeness + format checks);
+              the run loads the persisted, hash-verified package — portal content is never sent at run time.
+            </p>
           </div>
+          {packageId && (
+            <p className="text-xs text-muted-foreground">Registered package: <span className="font-mono">{packageId}</span></p>
+          )}
           <div className="space-y-1.5">
             <Label>Document references (one per line)</Label>
             <Textarea
@@ -212,7 +241,7 @@ export default function PortalOps() {
               onChange={e => setDocuments(e.target.value)}
             />
           </div>
-          <Button onClick={startRun} disabled={!submissionId || !credentialsRef || startRunMutation.isPending}>
+          <Button onClick={startRun} disabled={!submissionId || !credentialsRef || startRunMutation.isPending || registerPackageMutation.isPending}>
             <Play size={14} className="mr-1.5" /> Start {mode === "LIVE" ? "Live" : "Dry"} Run
           </Button>
         </CardContent>

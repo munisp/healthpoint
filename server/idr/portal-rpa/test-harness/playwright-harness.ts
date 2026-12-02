@@ -28,7 +28,7 @@ function pageHtml(url: string, o: FakePortalOptions): string {
     }
     case FAKE_URLS.mfa:
       return `<html><body><form class="otp-verification-form">
-        <label for="code">One-time security code</label><input name="code" id="otp_code"/>
+        <label for="code">One-time security code</label><input name="code" id="code"/>
         <button type="submit" id="otpSubmit">Submit</button></form>${go("otpSubmit", FAKE_URLS.dashboard)}
       </body></html>`;
     case FAKE_URLS.dashboard:

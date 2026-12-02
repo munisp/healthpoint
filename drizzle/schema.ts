@@ -1923,3 +1923,4 @@ export type InsertDocumentVersion = typeof documentVersions.$inferInsert;
 export * from "./schema-idr-compliance";
 export * from "./schema-reconciliation";
 export * from "./schema-portal-rpa";
+export * from "./schema-submission-packages";

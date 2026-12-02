@@ -15,7 +15,7 @@
  * EXECUTED-VERIFIED when DATABASE_URL is set; skipped otherwise.
  */
 import "../journeys/env-defaults";
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import crypto from "node:crypto";
 import { sql } from "drizzle-orm";
 import { getDb } from "../db";
@@ -232,5 +232,19 @@ describe.skipIf(!HAS_DB)("Phase22 learningLoopRefresh (live PG)", () => {
     expect(r.outcomeModel?.training).toBeTruthy();
     expect(r.ranking?.result).toBeTruthy();
     expect(r.offerModel).toBeTruthy(); // wraps the P21 trainer
+  });
+
+  // Test hygiene: this file seeds org-bound rows under synthetic llr-* org
+  // ids that are not real organizations. The RLS orphan scan
+  // (server/db/rls.test.ts test 7) asserts a globally clean scratch DB across
+  // every org-bound table (scanOrgOrphans), so all seeded rows in scanned
+  // tables must not survive the file.
+  afterAll(async () => {
+    if (!db) return;
+    await db.execute(sql`DELETE FROM suggestion_events WHERE org_id LIKE 'llr-%'`);
+    await db.execute(sql`DELETE FROM ranking_stats WHERE org_id LIKE 'llr-%'`);
+    await db.execute(sql`DELETE FROM bandit_assignments WHERE org_id LIKE 'llr-%'`);
+    await db.execute(sql`DELETE FROM bandit_arm_stats WHERE org_id LIKE 'llr-%'`);
+    await db.execute(sql`DELETE FROM outcome_segment_sketches WHERE org_id LIKE 'llr-%'`);
   });
 });

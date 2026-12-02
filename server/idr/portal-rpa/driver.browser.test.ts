@@ -6,6 +6,13 @@
  * scenarios must be treated as STATIC-ONLY.
  */
 import { describe, it, expect } from "vitest";
+
+// Wave p30 (R-4): parked storage state is encrypted at rest via
+// credential-crypto, which requires this key. Test-fixture key — same value
+// as server/journeys/env-defaults.ts; never used outside tests.
+process.env.EMR_CREDENTIALS_ENCRYPTION_KEY ??=
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 import { defaultPortalMap } from "./config";
 import { PortalRpaDriver, InMemoryRunStore, type DriverDeps, type RunInput } from "./driver";
 import { FAKE_PORTAL_FIELDS, FAKE_CONFIRMATION_REFERENCE } from "./test-harness/fake-portal";

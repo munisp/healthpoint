@@ -43,7 +43,7 @@ function loginPage(o: FakePortalOptions): string {
 const MFA_PAGE = `<html><body>
   <form class="otp-verification-form">
     <label for="code">One-time security code</label>
-    <input name="code" id="otp_code"/>
+    <input name="code" id="code"/>
     <button type="submit">Submit</button>
   </form>
 </body></html>`;
@@ -115,6 +115,31 @@ export const FAKE_URLS = {
 } as const;
 
 export const FAKE_CONFIRMATION_REFERENCE = REF;
+
+/**
+ * Synthetic DOM fixtures keyed by portal-map stepId (plus the MFA and
+ * CAPTCHA challenge pages) for the selector shadow harness
+ * (../selector-harness.ts). SYNTHETIC — derived from the same invented HTML
+ * as the rest of this harness; NOT captures of the real portal. The harness
+ * labels any audit run against these as `synthetic-recorded-fixtures` with
+ * livePortalValidated=false.
+ */
+export function syntheticFixtures(opts: FakePortalOptions = {}): Record<string, string> {
+  return {
+    LOGIN: loginPage({ ...opts, captcha: false }),
+    MFA: MFA_PAGE,
+    CAPTCHA: loginPage({ ...opts, captcha: true }),
+    DASHBOARD,
+    INITIATE_DISPUTE: INITIATE,
+    PARTY_INFO: PARTY,
+    ITEM_SERVICE_INFO: ITEM,
+    OPEN_NEGOTIATION_INFO: NEGOTIATION,
+    DOCUMENT_UPLOAD: DOCUMENTS,
+    REVIEW,
+    SUBMIT,
+    CONFIRMATION: confirmationPage(opts),
+  };
+}
 
 /**
  * Fake page for tests. `goto` and navigation clicks move through FAKE_URLS.

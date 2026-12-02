@@ -492,7 +492,7 @@ export const j11: Journey = {
   title: "Portal RPA dry-run → checkpoint → resolve → resume (fail-closed sandbox)",
   actor: "biller",
   description:
-    "portalRpa.startRun (DRY_RUN) with unresolvable credentialsRef fails closed with evidence; portalMapInfo metadata; listCheckpoints; resolveCheckpoint on unknown id rejected; getRun re-reads persisted run.",
+    "portalRpa.registerPackage builds + persists a validated submission package; startRun (DRY_RUN) with the packageId and an unresolvable credentialsRef fails closed with evidence; portalMapInfo metadata; listCheckpoints; resolveCheckpoint on unknown id rejected; getRun re-reads persisted run. (Wave p30: portal content flows through the registered package, never the run input.)",
   steps: [
     {
       name: "portal-map-metadata",
@@ -505,13 +505,39 @@ export const j11: Journey = {
       },
     },
     {
-      name: "dry-run-fails-closed-without-credentials",
+      name: "register-package-and-dry-run-fails-closed-without-credentials",
       async run(ctx) {
         const submissionId = ctx.ns("j11-rpa");
         (ctx as unknown as { _s: string })._s = submissionId;
+        // Wave p30 (R-2): register a complete, server-validated package first.
+        const pkg = await ctx.provider.portalRpa.registerPackage({
+          submissionRef: submissionId,
+          initiatingPartyName: "Journey Provider",
+          initiatingPartyContactEmail: "idr@journey.example",
+          initiatingPartyContactPhone: "555-0100",
+          initiatingPartyTin: "12-3456789",
+          respondingPartyName: "Journey Health Plan",
+          respondingPartyContactEmail: "idr@plan.example",
+          respondingPartyContactPhone: "555-0199",
+          respondingPartyTin: "98-7654321",
+          claimNumber: "CLM-J11",
+          serviceCode: "99285",
+          dateOfService: "2026-08-01",
+          billedCharge: 1850,
+          qualifyingPaymentAmount: 490,
+          initialPlanPayment: 380,
+          openNegotiationInitiationDate: "2026-07-01",
+          openNegotiationNoticeProofRef: "storage://proof/on-notice.pdf",
+          certificationAttestedAt: "2026-09-05",
+          certificationAttestorName: "J. Smith",
+          supportingDocuments: ["storage://proof/on-notice.pdf"],
+        });
+        ctx.assert(pkg.complete === true, "package complete after server-side validation", { missing: pkg.missing });
+        ctx.assert(/^[a-f0-9]{64}$/.test(pkg.contentHash), "package content hash pinned");
+        (ctx as unknown as { _pkg: string })._pkg = pkg.packageId;
         const run = await ctx.provider.portalRpa.startRun({
           submissionId,
-          portalFields: { initiatingPartyName: "Journey Provider" },
+          packageId: pkg.packageId,
           credentialsRef: `env:${ctx.ns("j11-nonexistent-cred")}`,
           mode: "DRY_RUN",
         });
@@ -525,13 +551,14 @@ export const j11: Journey = {
         );
         ctx.assert(run.timeline.length > 0, "run timeline recorded");
         (ctx as unknown as { _run: string })._run = run.runId;
-        return { evidence: { runId: run.runId, status: run.status } };
+        return { evidence: { runId: run.runId, status: run.status, packageId: pkg.packageId } };
       },
     },
     {
       name: "checkpoint-queue-and-verify-persistence",
       async run(ctx) {
         const submissionId = (ctx as unknown as { _s: string })._s;
+        const packageId = (ctx as unknown as { _pkg: string })._pkg;
         const runId = (ctx as unknown as { _run: string })._run;
         const checkpoints = await ctx.provider.portalRpa.listCheckpoints();
         ctx.assert(Array.isArray(checkpoints), "checkpoint queue listed", { count: checkpoints.length });
@@ -540,7 +567,7 @@ export const j11: Journey = {
           ctx,
           ctx.provider.portalRpa.resolveCheckpoint({
             submissionId,
-            portalFields: {},
+            packageId,
             credentialsRef: `env:${ctx.ns("j11-nonexistent-cred")}`,
             checkpointId: ctx.ns("j11-unknown-checkpoint"),
             humanCompleted: true,

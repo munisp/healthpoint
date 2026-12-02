@@ -34,6 +34,7 @@ import { bulkFhirWorkerHandler } from "../scheduled/bulkFhirWorker";
 import { retentionWorkerHandler, startRetentionWorker } from "../scheduled/retentionWorker";
 import { offerModelRefreshHandler } from "../scheduled/offerModelRefresh";
 import { learningLoopRefreshHandler } from "../scheduled/learningLoopRefresh";
+import { rpaCheckpointSweepHandler, startRpaCheckpointSweepWorker } from "../scheduled/rpaCheckpointSweep";
 import { ENV } from "./env";
 import {
   SETTLEMENT_EVENT_ID_HEADER,
@@ -656,6 +657,14 @@ async function startServer() {
   // attribution, outcome-model-v2 training, calibration join, ranking stats).
   // Run AFTER offer-model-refresh (LEARNING_LOOP_REFRESH_CRON in .env.example).
   app.post("/api/scheduled/learning-loop-refresh", scheduledAuth, learningLoopRefreshHandler);
+  // Wave p30 (R-3): expiry sweep for parked portal-RPA checkpoints — external
+  // cron endpoint plus the in-process interval fallback below
+  // (RPA_SWEEP_INTERVAL_MS, default 5 min; 0 disables).
+  app.post("/api/scheduled/rpa-checkpoint-sweep", scheduledAuth, rpaCheckpointSweepHandler);
+  {
+    const intervalMs = Number(process.env.RPA_SWEEP_INTERVAL_MS ?? 5 * 60 * 1000);
+    if (Number.isFinite(intervalMs) && intervalMs > 0) startRpaCheckpointSweepWorker(intervalMs);
+  }
 
   // PHI retention purge (fhir_resource_cache, smart_form_extractions) on an
   // env-configurable cadence (RETENTION_SWEEP_INTERVAL_MS, default daily; 0
