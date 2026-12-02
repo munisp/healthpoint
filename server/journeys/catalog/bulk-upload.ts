@@ -196,6 +196,7 @@ export const j30: Journey = {
               payerId: "60054",
               renderingNpi: "1234567893",
               initialPaymentDate: isoDaysAgo(5),
+              openNegotiationEndDate: isoDaysAgo(2), // E-2: distinct ON-period end (required since p29)
             },
           })),
         });
