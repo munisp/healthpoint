@@ -221,17 +221,20 @@ describe("repair-loop re-score (engine verdict transition)", () => {
     networkStatus: "out_of_network", planType: null, // missing plan type + DOS
     serviceCategory: "EMERGENCY", noticeConsentStatus: "none",
     initialPaymentDate: new Date(Date.now() - 5 * 86400_000).toISOString().slice(0, 10),
+    // openNegotiationEndDate intentionally absent (E-2) — must be reported missing.
   };
   it("incomplete claim is NEEDS_REVIEW with exact missingFields", () => {
     const r = evaluateClaimEligibility(incomplete);
     expect(r.verdict).toBe("NEEDS_REVIEW");
-    expect(r.missingFields).toEqual(expect.arrayContaining(["planType", "serviceDate"]));
+    expect(r.missingFields).toEqual(expect.arrayContaining(["planType", "serviceDate", "openNegotiationEndDate"]));
   });
   it("applying manual values transitions NEEDS_REVIEW → QUALIFIES", () => {
     const completed: EligibilityClaimInput = {
       ...incomplete,
       planType: "SELF_FUNDED",
       serviceDate: new Date(Date.now() - 15 * 86400_000).toISOString().slice(0, 10),
+      // E-2: distinct ON-period end (after the initial payment date, in-window).
+      openNegotiationEndDate: new Date(Date.now() - 2 * 86400_000).toISOString().slice(0, 10),
     };
     const r = evaluateClaimEligibility(completed);
     expect(r.verdict).toBe("QUALIFIES");
