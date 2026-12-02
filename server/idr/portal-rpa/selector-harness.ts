@@ -233,7 +233,6 @@ export async function runSelectorAudit(
     const mfaAbsentOnCleanPages = await absentOn(map.checkpoints.mfa);
     const captchaAbsentOnCleanPages = await absentOn(map.checkpoints.captcha);
 
-
     // Confirmation: at least one reference selector must resolve and its
     // text must match referencePattern (this is what captureConfirmation
     // depends on for the fail-closed SUBMITTED_UNCONFIRMED distinction).
