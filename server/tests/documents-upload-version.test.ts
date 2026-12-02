@@ -181,7 +181,7 @@ describe("documents.uploadVersion byte persistence", () => {
 
   it("increments versionNumber, flips isLatest, and keeps every version's bytes", async () => {
     const v1 = await caller().documents.uploadVersion(
-      baseInput(Buffer.from(CONTENT_V1, "utf-8").toString(CONTENT_V1.length)
+      baseInput(Buffer.from(CONTENT_V1, "utf-8").toString("base64"), CONTENT_V1.length)
     );
     const v2 = await caller().documents.uploadVersion(
       baseInput(Buffer.from(CONTENT_V2, "utf-8").toString("base64"), CONTENT_V2.length)
