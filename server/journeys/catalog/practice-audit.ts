@@ -149,6 +149,7 @@ export const j27: Journey = {
         // notice/consent status, NM (federal-path state) and a fresh
         // initial-payment date (in-window).
         const ipd = isoDaysAgo(5);
+        const onEnd = isoDaysAgo(2); // distinct ON-period end (E-2); +4BD deadline stays in the future → in-window
         await ctx.sql`
           UPDATE practice_claims
           SET "planType" = 'SELF_FUNDED',
@@ -158,6 +159,7 @@ export const j27: Journey = {
               "facilityState" = 'NM',
               "patientState" = 'NM',
               "initialPaymentDate" = ${ipd},
+              "openNegotiationEndDate" = ${onEnd},
               "sourceProvenance" = "sourceProvenance" || '{"planType":{"source":"manual"},"networkStatus":{"source":"manual"}}'::jsonb
           WHERE "orgId" = ${orgId}
         `;
