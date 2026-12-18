@@ -26,6 +26,11 @@ COPY --from=build --chown=healthpoint:healthpoint /app/node_modules ./node_modul
 COPY --from=build --chown=healthpoint:healthpoint /app/dist ./dist
 COPY --from=build --chown=healthpoint:healthpoint /app/infra ./infra
 
+# Wave p30 R-5: the portal RPA driver needs playwright + a chromium binary at runtime.
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN node node_modules/playwright/cli.js install --with-deps --only-shell chromium \
+    && rm -rf /var/lib/apt/lists/* && chmod -R a+rX /ms-playwright
+
 USER healthpoint
 EXPOSE 3000
 CMD ["node", "dist/index.js"]
