@@ -288,3 +288,11 @@ describe.skipIf(!HAS_DB)("stripe webhook + procedures (live PG, synthetic signat
     expect(after.paidAt!.getTime()).toBe(before.paidAt!.getTime()); // not overwritten
   });
 });
+
+describe("stripeApiBase", () => {
+  it("defaults to Stripe and honours STRIPE_API_BASE_URL", async () => {
+    const { stripeApiBase } = await import("./stripe");
+    expect(stripeApiBase({} as NodeJS.ProcessEnv)).toBe("https://api.stripe.com");
+    expect(stripeApiBase({ STRIPE_API_BASE_URL: "http://hub:8090/apps/healthpoint/stripe/" } as NodeJS.ProcessEnv)).toBe("http://hub:8090/apps/healthpoint/stripe");
+  });
+});

@@ -98,7 +98,10 @@ export interface StripeClient {
   retrieveSession(sessionId: string): Promise<{ id: string; paymentStatus: string; status: string; url: string | null }>;
 }
 
-const STRIPE_API = "https://api.stripe.com";
+/** Stripe API base. STRIPE_API_BASE_URL overrides it (dev: the NewWave Integration Hub simulation). Read per call. */
+export function stripeApiBase(env: NodeJS.ProcessEnv = process.env): string {
+  return (env.STRIPE_API_BASE_URL?.trim() || "https://api.stripe.com").replace(/\/+$/, "");
+}
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -117,7 +120,7 @@ export function createStripeClient(
   async function api(path: string, init: RequestInit): Promise<Record<string, unknown>> {
     let res: Response;
     try {
-      res = await fetchImpl(`${STRIPE_API}${path}`, {
+      res = await fetchImpl(`${stripeApiBase()}${path}`, {
         ...init,
         headers: {
           authorization: `Bearer ${config.secretKey}`,
